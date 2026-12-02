@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A11yScan - quick accessibility check for a page</title>
+<meta name="description" content="Paste a page&#x27;s HTML. A11yScan finds missing alt text and form labels, unnamed buttons and links, skipped headings, low colour contrast and more, with a score.">
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d38; --text:#e8ecf3; --muted:#98a2b3; --acc:#4c7dff; --hi:#ff6b6b; --med:#f5a524; --low:#6ea8fe; --ok:#3ddc97; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; line-height:1.5; }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-0.01em; }
+  .sub { color:var(--muted); margin:0 0 22px; max-width:780px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:18px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:0 0 10px; font-weight:500; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px; text-transform:uppercase; letter-spacing:.06em; }
+  label:first-of-type { margin-top:0; }
+  textarea { width:100%; min-height:210px; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; resize:vertical; white-space:pre; }
+  .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:12px; }
+  .stat { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:19px; font-weight:600; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .item { border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; padding:9px 12px; margin-bottom:8px; font-size:14px; }
+  .item.high { border-left-color:var(--hi); } .item.medium { border-left-color:var(--med); } .item.low { border-left-color:var(--low); } .item.ok { border-left-color:var(--ok); }
+  .item .t { font-weight:600; } .item .d { color:var(--muted); font-size:13px; margin-top:2px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  pre { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; overflow:auto; margin:0 0 10px; white-space:pre-wrap; max-height:340px; }
+  .err { color:#ff8a8a; font-size:13px; margin-top:8px; min-height:18px; }
+  .note { color:var(--muted); font-size:12.5px; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>A11yScan</h1>
+  <p class="sub">Accessible interfaces are faster to use for everyone. Paste a page or component&#x27;s HTML and A11yScan checks the common failures: images without alt text, inputs without labels, buttons and links with no name, skipped heading levels, a missing language or main landmark, positive tab indexes, vague link text and inline colours that fail WCAG contrast. Runs in your browser.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2>Input</h2>
+      <div id="inputs"></div>
+      <div class="err" id="err"></div>
+      <div class="btns"><button id="b-run">Scan</button><button id="b-sample" class="ghost">Load sample</button><button id="b-clear" class="ghost">Clear</button><button id="b-copy" class="ghost">Copy result</button></div>
+      <p class="note">Checks the HTML you paste. It cannot see styles from external stylesheets, so contrast is checked on inline colours only.</p>
+    </div>
+    <div class="panel"><h2>Result</h2><div id="out"></div></div>
+  </div>
+</div>
+<script>
+// CORE START
+function lum(c) { var v = [c[0], c[1], c[2]].map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; }
+function ratio(a, b) { var x = lum(a), y = lum(b), hi = Math.max(x, y), lo = Math.min(x, y); return (hi + 0.05) / (lo + 0.05); }
+function parseColor(s) {
+  s = String(s || '').trim().toLowerCase();
+  var m = /^#([0-9a-f]{3})$/.exec(s); if (m) return m[1].split('').map(function (h) { return parseInt(h + h, 16); });
+  m = /^#([0-9a-f]{6})$/.exec(s); if (m) return [0, 2, 4].map(function (i) { return parseInt(m[1].substr(i, 2), 16); });
+  m = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(s); if (m) return [+m[1], +m[2], +m[3]];
+  var names = { white: [255, 255, 255], black: [0, 0, 0], red: [255, 0, 0], gray: [128, 128, 128], grey: [128, 128, 128] };
+  return names[s] || null;
+}
+function text(s) { return String(s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); }
+function attr(tag, name) { var m = new RegExp('\\b' + name + '=("([^"]*)"|\'([^\']*)\')', 'i').exec(tag); return m ? (m[2] != null ? m[2] : m[3]) : null; }
+function scan(html) {
+  var out = [], add = function (sev, rule, msg) { out.push({ sev: sev, rule: rule, msg: msg }); };
+  if (!/<html[^>]+lang=/i.test(html) && /<html/i.test(html)) add('medium', 'Language', 'The html element has no lang attribute.');
+  if (/<html/i.test(html) && !/<main\b|role=["']main["']/i.test(html)) add('low', 'Landmarks', 'No main landmark.');
+  (html.match(/<img\b[^>]*>/gi) || []).forEach(function (t) { var a = attr(t, 'alt'); if (a === null) add('high', 'Image alt', 'Image has no alt attribute: ' + (attr(t, 'src') || t.slice(0, 40))); });
+  var labels = {}; (html.match(/<label\b[^>]*>/gi) || []).forEach(function (t) { var f = attr(t, 'for'); if (f) labels[f] = true; });
+  (html.match(/<(input|select|textarea)\b[^>]*>/gi) || []).forEach(function (t) {
+    var type = (attr(t, 'type') || 'text').toLowerCase(); if (['hidden', 'submit', 'button'].indexOf(type) > -1) return;
+    var id = attr(t, 'id'); if (!(id && labels[id]) && !attr(t, 'aria-label') && !attr(t, 'aria-labelledby')) add('high', 'Form label', 'A ' + type + ' field has no label: ' + (attr(t, 'name') || id || 'unnamed') + '.');
+  });
+  var re = /<(button|a)\b([^>]*)>([\s\S]*?)<\/\1>/gi, m;
+  while ((m = re.exec(html)) !== null) {
+    var name = text(m[3]), aria = attr('<x ' + m[2] + '>', 'aria-label'), hasImgAlt = /<img[^>]+alt=["'][^"']+["']/i.test(m[3]);
+    if (!name && !aria && !hasImgAlt) add('high', 'Unnamed control', 'A ' + m[1] + ' has no text or aria-label.');
+    else if (m[1] === 'a' && /^(click here|here|read more|more|link)$/i.test(name)) add('medium', 'Link text', 'Link text "' + name + '" says nothing out of context.');
+  }
+  var hs = (html.match(/<h([1-6])\b/gi) || []).map(function (h) { return +h.charAt(2); }), prev = 0;
+  hs.forEach(function (h) { if (prev && h > prev + 1) add('medium', 'Heading order', 'Heading jumps from h' + prev + ' to h' + h + '.'); prev = h; });
+  if (hs.filter(function (h) { return h === 1; }).length > 1) add('low', 'Headings', 'More than one h1.');
+  (html.match(/tabindex=["']?[1-9]/gi) || []).forEach(function () { add('medium', 'Tab order', 'Positive tabindex found. It breaks natural keyboard order.'); });
+  var sre = /style=["']([^"']*)["']/gi;
+  while ((m = sre.exec(html)) !== null) {
+    var st = m[1], fg = /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(st), bg = /background(?:-color)?\s*:\s*([^;]+)/i.exec(st);
+    if (fg && bg) { var f = parseColor(fg[1]), b = parseColor(bg[1]); if (f && b) { var r = ratio(f, b); if (r < 4.5) add('high', 'Contrast', 'Contrast ' + r.toFixed(2) + ':1 (' + fg[1].trim() + ' on ' + bg[1].trim() + '). Body text needs 4.5:1.'); } }
+  }
+  var pts = { high: 12, medium: 6, low: 2 }, lost = 0; out.forEach(function (o) { lost += pts[o.sev]; });
+  return { findings: out, score: Math.max(0, 100 - lost) };
+}
+function run(inputs) {
+  var r = scan(inputs[0]), c = { high: 0, medium: 0, low: 0 }; r.findings.forEach(function (f) { c[f.sev]++; });
+  return { stats: [['score', r.score + '/100'], ['serious', c.high], ['moderate', c.medium], ['minor', c.low]], items: r.findings.length ? r.findings.map(function (f) { return { sev: f.sev, title: f.rule, text: f.msg }; }) : [{ sev: 'ok', title: 'No issues from these checks', text: 'This does not replace testing with a screen reader and the keyboard.' }] };
+}
+var SAMPLE_INPUTS = ['<html><body><h1>Shop</h1><img src="hero.jpg"><h3>New arrivals</h3><form><input type="email" name="email"><label for="q">Search</label><input id="q" type="text"><button></button></form><a href="/sale">click here</a><p style="color:#999999;background:#ffffff">Free shipping over $50</p><div tabindex="3">Promo</div></body></html>'];
+
+// CORE END
+
+var LABELS = ["HTML"];
+function el(id) { return document.getElementById(id); }
+var lastText = '';
+
+function readInputs() { return LABELS.map(function (_, i) { return el('in' + i).value; }); }
+
+function render() {
+  var out = el('out'); out.innerHTML = ''; el('err').textContent = '';
+  var ins = readInputs();
+  if (!ins.some(function (s) { return s.trim(); })) { out.textContent = 'Paste input or load the sample.'; lastText = ''; return; }
+  var r;
+  try { r = run(ins); } catch (e) { el('err').textContent = 'Could not read the input: ' + e.message; return; }
+  if (r.error) { el('err').textContent = r.error; return; }
+  var parts = [];
+  if (r.stats && r.stats.length) {
+    var s = document.createElement('div'); s.className = 'stats';
+    r.stats.forEach(function (x) { var d = document.createElement('div'); d.className = 'stat'; var b = document.createElement('b'); b.textContent = x[1]; var l = document.createElement('span'); l.textContent = x[0]; d.appendChild(b); d.appendChild(l); s.appendChild(d); parts.push(x[0] + ': ' + x[1]); });
+    out.appendChild(s);
+  }
+  if (r.table) {
+    var t = document.createElement('table'), h = document.createElement('tr');
+    r.table.head.forEach(function (x) { var th = document.createElement('th'); th.textContent = x; h.appendChild(th); });
+    t.appendChild(h);
+    r.table.rows.forEach(function (row) { var tr = document.createElement('tr'); row.forEach(function (c) { var td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }); t.appendChild(tr); });
+    out.appendChild(t);
+  }
+  (r.items || []).forEach(function (it) {
+    var d = document.createElement('div'); d.className = 'item ' + (it.sev || ''); var a = document.createElement('div'); a.className = 't'; a.textContent = it.title; d.appendChild(a);
+    if (it.text) { var b = document.createElement('div'); b.className = 'd'; b.textContent = it.text; d.appendChild(b); }
+    out.appendChild(d); parts.push((it.title || '') + (it.text ? ': ' + it.text : ''));
+  });
+  if (r.pre) { var p = document.createElement('pre'); p.textContent = r.pre; out.appendChild(p); parts.push(r.pre); }
+  lastText = parts.join('\n');
+}
+
+(function init() {
+  var box = el('inputs');
+  LABELS.forEach(function (l, i) {
+    var lab = document.createElement('label'); lab.setAttribute('for', 'in' + i); lab.textContent = l;
+    var ta = document.createElement('textarea'); ta.id = 'in' + i; ta.spellcheck = false; ta.value = SAMPLE_INPUTS[i] || '';
+    ta.addEventListener('input', render);
+    box.appendChild(lab); box.appendChild(ta);
+  });
+  el('b-run').addEventListener('click', render);
+  el('b-sample').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = SAMPLE_INPUTS[i] || ''; }); render(); });
+  el('b-clear').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = ''; }); render(); });
+  el('b-copy').addEventListener('click', function () { if (lastText && navigator.clipboard) navigator.clipboard.writeText(lastText); });
+  render();
+})();
+</script>
+</body>
+</html>
